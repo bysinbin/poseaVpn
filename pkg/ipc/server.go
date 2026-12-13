@@ -15,6 +15,8 @@ import (
 
 	"poseavpn/pkg/config"
 	"poseavpn/pkg/ovpn"
+	"poseavpn/pkg/rasvpn"
+	"poseavpn/pkg/tailscale"
 	"poseavpn/pkg/tunnel"
 )
 
@@ -171,6 +173,44 @@ func (s *Server) handleConnection(conn net.Conn) {
 			_ = encoder.Encode(Response{
 				Success: true,
 				Message: fmt.Sprintf("OpenVPN tüneli '%s' başarıyla bağlandı", name),
+				Status:  &info,
+			})
+			return
+		}
+
+		if req.Proto == "l2tp" || req.Proto == "ikev2" || req.Proto == "ipsec" || rasvpn.IsRASConfig(req.ConfigData) {
+			rasTunnel, err := tunnel.StartRAS(name, req.ConfigData, req.Username, req.Password)
+			if err != nil {
+				_ = encoder.Encode(Response{
+					Success: false,
+					Message: fmt.Sprintf("%v", err),
+				})
+				return
+			}
+			s.tunnels[key] = rasTunnel
+			info := rasTunnel.Status()
+			_ = encoder.Encode(Response{
+				Success: true,
+				Message: fmt.Sprintf("%s tüneli '%s' başarıyla bağlandı", strings.ToUpper(rasTunnel.Proto()), name),
+				Status:  &info,
+			})
+			return
+		}
+
+		if req.Proto == "tailscale" || tailscale.IsTailscaleConfig(req.ConfigData) {
+			tsTunnel, err := tunnel.StartTailscale(name, req.ConfigData)
+			if err != nil {
+				_ = encoder.Encode(Response{
+					Success: false,
+					Message: fmt.Sprintf("%v", err),
+				})
+				return
+			}
+			s.tunnels[key] = tsTunnel
+			info := tsTunnel.Status()
+			_ = encoder.Encode(Response{
+				Success: true,
+				Message: fmt.Sprintf("Tailscale tüneli '%s' başarıyla bağlandı", name),
 				Status:  &info,
 			})
 			return

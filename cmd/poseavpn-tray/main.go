@@ -38,7 +38,10 @@ var (
 	svcItem     *systray.MenuItem
 	autoItem    *systray.MenuItem
 
-	lastSig string
+	lastSig          string
+	autoLastAttempt  = map[string]time.Time{}
+	userDisconnected = map[string]bool{}
+	autoMu           sync.Mutex
 
 	// refreshMu serialises menu updates (ticker + click handlers) and guards lastSig.
 	refreshMu sync.Mutex
@@ -187,38 +190,67 @@ func refresh() {
 	}
 
 	type entry struct {
-		name string
-		last bool
-		on   bool
+		name  string
+		label string
+		last  bool
+		on    bool
 	}
+	formatLabel := func(name, category string, fav bool) string {
+		var b strings.Builder
+		if fav {
+			b.WriteString("★ ")
+		}
+		b.WriteString(name)
+		if category != "" {
+			b.WriteString(" [")
+			b.WriteString(category)
+			b.WriteString("]")
+		}
+		return b.String()
+	}
+
 	var entries []entry
 	seen := map[string]bool{}
 	for _, p := range st.Profiles {
 		if p.Error != "" {
 			continue
 		}
-		entries = append(entries, entry{name: p.Name, on: active[strings.ToLower(p.Name)]})
+		entries = append(entries, entry{
+			name:  p.Name,
+			label: formatLabel(p.Name, p.Category, p.Favorite),
+			on:    active[strings.ToLower(p.Name)],
+		})
 		seen[strings.ToLower(p.Name)] = true
 	}
 	// remembered single-mode config that is not part of the profile library
 	if st.LastConfig != nil && st.LastConfig.Error == "" && !seen[strings.ToLower(st.LastConfig.Name)] {
-		entries = append(entries, entry{name: st.LastConfig.Name, last: true, on: active[strings.ToLower(st.LastConfig.Name)]})
+		entries = append(entries, entry{
+			name:  st.LastConfig.Name,
+			label: formatLabel(st.LastConfig.Name, st.LastConfig.Category, st.LastConfig.Favorite),
+			last:  true,
+			on:    active[strings.ToLower(st.LastConfig.Name)],
+		})
 	}
 	// tunnels started elsewhere (CLI) that have no profile entry
 	for _, t := range st.Tunnels {
 		if !seen[strings.ToLower(t.TunnelName)] && (st.LastConfig == nil || !strings.EqualFold(st.LastConfig.Name, t.TunnelName)) {
-			entries = append(entries, entry{name: t.TunnelName, on: true})
+			entries = append(entries, entry{name: t.TunnelName, label: t.TunnelName, on: true})
 		}
 	}
 	if len(entries) > maxSlots {
 		entries = entries[:maxSlots]
 	}
 
+	// Auto-connect & reconnect handling when service is running
+	if st.Service == "running" {
+		reconcileAutoConnect(st.Profiles, active)
+	}
+
 	// signature to avoid needless menu churn
 	var sig strings.Builder
 	sig.WriteString(st.Service)
 	for _, e := range entries {
-		fmt.Fprintf(&sig, "|%s:%t:%t", e.name, e.last, e.on)
+		fmt.Fprintf(&sig, "|%s:%s:%t:%t", e.name, e.label, e.last, e.on)
 	}
 	n := len(st.Tunnels)
 	fmt.Fprintf(&sig, "|n=%d", n)
@@ -232,7 +264,7 @@ func refresh() {
 		if i < len(entries) {
 			e := entries[i]
 			s.name, s.last, s.on = e.name, e.last, e.on
-			s.item.SetTitle(e.name)
+			s.item.SetTitle(e.label)
 			if e.on {
 				s.item.Check()
 			} else {
@@ -290,6 +322,40 @@ func refresh() {
 	}
 }
 
+func reconcileAutoConnect(profiles []guiapp.ProfileInfo, active map[string]bool) {
+	now := time.Now()
+	for _, p := range profiles {
+		if !p.AutoConnect || p.Error != "" {
+			continue
+		}
+		key := strings.ToLower(p.Name)
+		if active[key] {
+			continue
+		}
+		autoMu.Lock()
+		if userDisconnected[key] {
+			autoMu.Unlock()
+			continue
+		}
+		if last, ok := autoLastAttempt[key]; ok && now.Sub(last) < 30*time.Second {
+			autoMu.Unlock()
+			continue
+		}
+		autoLastAttempt[key] = now
+		autoMu.Unlock()
+
+		profName := p.Name
+		go func() {
+			logf("auto-connect starting '%s'", profName)
+			if _, err := app.ConnectProfile(profName); err != nil {
+				logf("auto-connect '%s' error: %v", profName, err)
+			} else {
+				invalidate()
+			}
+		}()
+	}
+}
+
 func toggleSlot(s *slot) {
 	mu.Lock()
 	name, last, on := s.name, s.last, s.on
@@ -297,6 +363,15 @@ func toggleSlot(s *slot) {
 	if name == "" {
 		return
 	}
+	key := strings.ToLower(name)
+	autoMu.Lock()
+	if on {
+		userDisconnected[key] = true
+	} else {
+		delete(userDisconnected, key)
+	}
+	autoMu.Unlock()
+
 	switch {
 	case on:
 		go run(func() (string, error) { return app.Disconnect(name) })
@@ -316,7 +391,7 @@ func run(fn func() (string, error)) {
 	if err != nil {
 		msg := err.Error()
 		if strings.HasPrefix(msg, "AUTH_REQUIRED:") {
-			msg = "Bu OpenVPN profili kullanıcı adı ve şifre gerektiriyor.\nLütfen önce PoseaVPN uygulamasını açıp bağlanarak bilgilerinizi girin/kaydedin."
+			msg = "Bu VPN profili kullanıcı adı ve şifre gerektiriyor.\nLütfen önce PoseaVPN uygulamasını açıp bağlanarak bilgilerinizi girin/kaydedin."
 		}
 		showError("PoseaVPN", msg)
 	}

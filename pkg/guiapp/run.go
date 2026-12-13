@@ -47,6 +47,10 @@ func Run(o RunOptions) error {
 		OnStartup:        app.Startup,
 		OnShutdown:       app.Shutdown,
 		Bind:             []interface{}{app},
+		DragAndDrop: &options.DragAndDrop{
+			EnableFileDrop:     true,
+			DisableWebViewDrop: true,
+		},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: o.UniqueID,
 			// Launching the app again (e.g. from the tray) brings the open window forward.
@@ -68,7 +72,7 @@ func Run(o RunOptions) error {
 			WebviewIsTransparent: false,
 			About: &mac.AboutInfo{
 				Title:   o.Title,
-				Message: "PoseaVPN v1.3.0 - Active Directory & Multi-Tunnel VPN Client",
+				Message: "PoseaVPN v1.4.0 - Active Directory & Multi-Tunnel VPN Client",
 			},
 		},
 	})

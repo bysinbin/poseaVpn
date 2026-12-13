@@ -20,6 +20,8 @@ import (
 	"poseavpn/pkg/config"
 	"poseavpn/pkg/ipc"
 	"poseavpn/pkg/ovpn"
+	"poseavpn/pkg/rasvpn"
+	"poseavpn/pkg/tailscale"
 	"poseavpn/pkg/tunnel"
 )
 
@@ -28,21 +30,33 @@ const (
 	ModeMulti  = "multi"
 
 	serviceName = "PoseaVPN"
-	Version     = "1.3.0"
+	Version     = "1.4.0"
 )
+
+// ProfileMeta holds user-defined organization metadata for a profile.
+type ProfileMeta struct {
+	Favorite    bool   `json:"favorite,omitempty"`
+	Category    string `json:"category,omitempty"`
+	Note        string `json:"note,omitempty"`
+	AutoConnect bool   `json:"auto_connect,omitempty"`
+}
 
 // ProfileInfo is a parsed summary of a .conf or .ovpn file (private keys are never exposed).
 type ProfileInfo struct {
-	Name       string   `json:"name"`
-	Path       string   `json:"path"`
-	Addresses  []string `json:"addresses"`
-	Endpoint   string   `json:"endpoint"`
-	AllowedIPs []string `json:"allowedIps"`
-	DNS        []string `json:"dns"`
-	Transport  string   `json:"transport"`
-	Proto      string   `json:"proto"` // "wireguard" or "openvpn"
-	NeedsAuth  bool     `json:"needsAuth"`
-	Active     bool     `json:"active"`
+	Name        string   `json:"name"`
+	Path        string   `json:"path"`
+	Addresses   []string `json:"addresses"`
+	Endpoint    string   `json:"endpoint"`
+	AllowedIPs  []string `json:"allowedIps"`
+	DNS         []string `json:"dns"`
+	Transport   string   `json:"transport"`
+	Proto       string   `json:"proto"` // "wireguard", "openvpn", "l2tp", "ikev2", "ipsec", or "tailscale"
+	NeedsAuth   bool     `json:"needsAuth"`
+	Active      bool     `json:"active"`
+	Favorite    bool     `json:"favorite"`
+	Category    string   `json:"category,omitempty"`
+	Note        string   `json:"note,omitempty"`
+	AutoConnect bool     `json:"autoConnect"`
 	// External is true for a config that lives outside the profile library, e.g. the
 	// file remembered by the single app. It is listed too, but never copied or deleted.
 	External bool   `json:"external"`
@@ -57,12 +71,13 @@ type Credential struct {
 
 // State is everything the UI needs for one refresh.
 type State struct {
-	Mode       string           `json:"mode"`
-	Version    string           `json:"version"`
-	Service    string           `json:"service"` // running | stopped | notinstalled | unknown
-	Tunnels    []ipc.StatusInfo `json:"tunnels"`
-	Profiles   []ProfileInfo    `json:"profiles"`
-	LastConfig *ProfileInfo     `json:"lastConfig"`
+	Mode        string           `json:"mode"`
+	Version     string           `json:"version"`
+	Service     string           `json:"service"` // running | stopped | notinstalled | unknown
+	Tunnels     []ipc.StatusInfo `json:"tunnels"`
+	Profiles    []ProfileInfo    `json:"profiles"`
+	LastConfig  *ProfileInfo     `json:"lastConfig"`
+	CustomOrder bool             `json:"customOrder"`
 }
 
 // ImportResult summarises an import action.
@@ -72,8 +87,10 @@ type ImportResult struct {
 }
 
 type settings struct {
-	LastConfig  string                `json:"last_config"`
-	Credentials map[string]Credential `json:"credentials,omitempty"`
+	LastConfig   string                 `json:"last_config"`
+	Credentials  map[string]Credential  `json:"credentials,omitempty"`
+	ProfileMeta  map[string]ProfileMeta `json:"profile_meta,omitempty"`
+	ProfileOrder []string               `json:"profile_order,omitempty"`
 }
 
 // App is the Wails-bound application object.
@@ -92,6 +109,11 @@ func New(mode string) *App {
 // Startup is the Wails OnStartup hook.
 func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
+	runtime.OnFileDrop(ctx, func(x, y int, paths []string) {
+		if len(paths) > 0 {
+			runtime.EventsEmit(ctx, "files:dropped", paths)
+		}
+	})
 	go ensureTray()
 }
 
@@ -172,18 +194,20 @@ func (a *App) GetState() State {
 		}
 	}
 
+	stSettings := loadSettings()
+	st.CustomOrder = len(stSettings.ProfileOrder) > 0
 	if a.mode == ModeMulti {
-		st.Profiles = listProfiles(active)
+		st.Profiles = listProfiles(active, stSettings.ProfileMeta, stSettings.ProfileOrder)
 	}
-	if last := loadSettings().LastConfig; last != "" {
+	if last := stSettings.LastConfig; last != "" {
 		if _, err := os.Stat(last); err == nil {
-			p := describe(last, active)
+			p := describeWithMeta(last, active, stSettings.ProfileMeta)
 			st.LastConfig = &p
 			// The multi app also lists the file the single app remembered,
 			// otherwise the two apps (and the tray) would disagree.
 			if a.mode == ModeMulti && p.External && !hasProfile(st.Profiles, p.Name) {
 				st.Profiles = append(st.Profiles, p)
-				sortProfiles(st.Profiles)
+				sortProfiles(st.Profiles, stSettings.ProfileOrder)
 			}
 		}
 	}
@@ -199,9 +223,30 @@ func hasProfile(list []ProfileInfo, name string) bool {
 	return false
 }
 
-func sortProfiles(list []ProfileInfo) {
-	sort.Slice(list, func(i, j int) bool {
-		return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name)
+func sortProfiles(list []ProfileInfo, order []string) {
+	pos := make(map[string]int, len(order))
+	for i, n := range order {
+		k := strings.ToLower(cleanName(n))
+		if _, exists := pos[k]; !exists {
+			pos[k] = i
+		}
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].Favorite != list[j].Favorite {
+			return list[i].Favorite
+		}
+		ki := strings.ToLower(list[i].Name)
+		kj := strings.ToLower(list[j].Name)
+		pi, oki := pos[ki]
+		pj, okj := pos[kj]
+		if oki && okj {
+			if pi != pj {
+				return pi < pj
+			}
+		} else if oki != okj {
+			return oki
+		}
+		return ki < kj
 	})
 }
 
@@ -211,6 +256,10 @@ func inLibrary(path string) bool {
 }
 
 func describe(path string, active map[string]bool) ProfileInfo {
+	return describeWithMeta(path, active, loadSettings().ProfileMeta)
+}
+
+func describeWithMeta(path string, active map[string]bool, metaMap map[string]ProfileMeta) ProfileInfo {
 	p := ProfileInfo{
 		Name:       cleanName(path),
 		Path:       path,
@@ -220,8 +269,19 @@ func describe(path string, active map[string]bool) ProfileInfo {
 		External:   !inLibrary(path),
 	}
 	p.Active = active[strings.ToLower(p.Name)]
+	if metaMap != nil {
+		if m, ok := metaMap[strings.ToLower(p.Name)]; ok {
+			p.Favorite = m.Favorite
+			p.Category = m.Category
+			p.Note = m.Note
+			p.AutoConnect = m.AutoConnect
+		}
+	}
 
-	if strings.EqualFold(filepath.Ext(path), ".ovpn") {
+	rawBytes, _ := os.ReadFile(path)
+	rawText := strings.TrimPrefix(string(rawBytes), "\ufeff")
+
+	if strings.EqualFold(filepath.Ext(path), ".ovpn") || ovpn.IsOpenVPN(rawText) {
 		p.Proto = "openvpn"
 		sum, err := ovpn.ParseFile(path)
 		if err != nil {
@@ -237,6 +297,48 @@ func describe(path string, active map[string]bool) ProfileInfo {
 			protoStr = sum.Proto
 		}
 		p.Transport = "OpenVPN (" + protoStr + ")"
+		return p
+	}
+
+	if rasvpn.IsRASConfig(rawText) {
+		rcfg, err := rasvpn.Parse(strings.NewReader(rawText))
+		if err != nil {
+			p.Proto = "ipsec"
+			p.Error = err.Error()
+			return p
+		}
+		p.Proto = rcfg.Proto
+		p.Endpoint = rcfg.Server
+		p.NeedsAuth = rcfg.NeedsAuth
+		p.DNS = append(p.DNS, rcfg.DNS...)
+		for _, r := range rcfg.Routes {
+			p.AllowedIPs = append(p.AllowedIPs, r.String())
+		}
+		if len(p.AllowedIPs) == 0 && !rcfg.SplitTunneling {
+			p.AllowedIPs = []string{"0.0.0.0/0"}
+		}
+		p.Transport = strings.ToUpper(rcfg.Proto) + " (" + strings.ToUpper(rcfg.Auth) + ")"
+		return p
+	}
+
+	if tailscale.IsTailscaleConfig(rawText) {
+		tcfg, err := tailscale.Parse(strings.NewReader(rawText))
+		p.Proto = "tailscale"
+		if err != nil {
+			p.Error = err.Error()
+			return p
+		}
+		p.Endpoint = "controlplane.tailscale.com"
+		if tcfg.LoginServer != "" {
+			p.Endpoint = tcfg.LoginServer
+		}
+		for _, r := range tcfg.Routes {
+			p.AllowedIPs = append(p.AllowedIPs, r.String())
+		}
+		if len(p.AllowedIPs) == 0 {
+			p.AllowedIPs = []string{"100.64.0.0/10"}
+		}
+		p.Transport = "Tailscale"
 		return p
 	}
 
@@ -265,7 +367,7 @@ func describe(path string, active map[string]bool) ProfileInfo {
 	return p
 }
 
-func listProfiles(active map[string]bool) []ProfileInfo {
+func listProfiles(active map[string]bool, metaMap map[string]ProfileMeta, order []string) []ProfileInfo {
 	out := []ProfileInfo{}
 	entries, err := os.ReadDir(profilesDir())
 	if err != nil {
@@ -279,11 +381,9 @@ func listProfiles(active map[string]bool) []ProfileInfo {
 		if !strings.EqualFold(ext, ".conf") && !strings.EqualFold(ext, ".ovpn") {
 			continue
 		}
-		out = append(out, describe(filepath.Join(profilesDir(), e.Name()), active))
+		out = append(out, describeWithMeta(filepath.Join(profilesDir(), e.Name()), active, metaMap))
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
-	})
+	sortProfiles(out, order)
 	return out
 }
 
@@ -296,10 +396,11 @@ func (a *App) connectPathWithAuth(path, username, password string, rememberAuth 
 	}
 
 	name := cleanName(path)
-	isOvpn := strings.EqualFold(filepath.Ext(path), ".ovpn") || ovpn.IsOpenVPN(string(data))
+	rawText := strings.TrimPrefix(string(data), "\ufeff")
+	isOvpn := strings.EqualFold(filepath.Ext(path), ".ovpn") || ovpn.IsOpenVPN(rawText)
 
 	if isOvpn {
-		sum, err := ovpn.Parse(strings.NewReader(string(data)))
+		sum, err := ovpn.Parse(strings.NewReader(rawText))
 		if err != nil {
 			return "", fmt.Errorf("OpenVPN yapılandırması geçersiz: %w", err)
 		}
@@ -313,7 +414,7 @@ func (a *App) connectPathWithAuth(path, username, password string, rememberAuth 
 				return "", fmt.Errorf("AUTH_REQUIRED: '%s' profili kullanıcı adı ve şifre gerektiriyor", name)
 			}
 		}
-		resp, err := a.client.ConnectWithAuth(name, string(data), "openvpn", username, password)
+		resp, err := a.client.ConnectWithAuth(name, rawText, "openvpn", username, password)
 		if err != nil {
 			return "", err
 		}
@@ -334,7 +435,60 @@ func (a *App) connectPathWithAuth(path, username, password string, rememberAuth 
 		return resp.Message, nil
 	}
 
-	if _, err := config.Parse(strings.NewReader(string(data))); err != nil {
+	if rasvpn.IsRASConfig(rawText) {
+		rcfg, err := rasvpn.Parse(strings.NewReader(rawText))
+		if err != nil {
+			return "", fmt.Errorf("L2TP/IKEv2 yapılandırması geçersiz: %w", err)
+		}
+		if rcfg.NeedsAuth && username == "" {
+			cred := a.GetCredentials(name)
+			username = cred.Username
+			password = cred.Password
+			if username == "" {
+				return "", fmt.Errorf("AUTH_REQUIRED: '%s' profili kullanıcı adı ve şifre gerektiriyor", name)
+			}
+		}
+		resp, err := a.client.ConnectWithAuth(name, rawText, rcfg.Proto, username, password)
+		if err != nil {
+			return "", err
+		}
+		if !resp.Success {
+			if strings.Contains(resp.Message, "691") || strings.Contains(resp.Message, "AUTH_FAILED") {
+				a.deleteCredentials(name)
+			}
+			return "", fmt.Errorf("%s", resp.Message)
+		}
+		if rcfg.NeedsAuth && rememberAuth {
+			_ = a.SaveCredentials(name, username, password)
+		}
+		if !inLibrary(path) {
+			s := loadSettings()
+			s.LastConfig = path
+			saveSettings(s)
+		}
+		return resp.Message, nil
+	}
+
+	if tailscale.IsTailscaleConfig(rawText) {
+		if _, err := tailscale.Parse(strings.NewReader(rawText)); err != nil {
+			return "", fmt.Errorf("Tailscale yapılandırması geçersiz: %w", err)
+		}
+		resp, err := a.client.ConnectWithAuth(name, rawText, "tailscale", "", "")
+		if err != nil {
+			return "", err
+		}
+		if !resp.Success {
+			return "", fmt.Errorf("%s", resp.Message)
+		}
+		if !inLibrary(path) {
+			s := loadSettings()
+			s.LastConfig = path
+			saveSettings(s)
+		}
+		return resp.Message, nil
+	}
+
+	if _, err := config.Parse(strings.NewReader(rawText)); err != nil {
 		return "", fmt.Errorf("yapılandırma geçersiz: %w", err)
 	}
 	resp, err := a.client.Connect(name, string(data))
@@ -464,14 +618,12 @@ func (a *App) ChooseConfig() (*ProfileInfo, error) {
 	if err != nil || path == "" {
 		return nil, err
 	}
-	if strings.EqualFold(filepath.Ext(path), ".ovpn") {
-		if _, perr := ovpn.ParseFile(path); perr != nil {
-			return nil, fmt.Errorf("OpenVPN yapılandırması geçersiz: %w", perr)
-		}
-	} else {
-		if _, perr := config.ParseFile(path); perr != nil {
-			return nil, fmt.Errorf("yapılandırma geçersiz: %w", perr)
-		}
+	rawBytes, rerr := os.ReadFile(path)
+	if rerr != nil {
+		return nil, fmt.Errorf("dosya okunamadı: %w", rerr)
+	}
+	if _, _, perr := validateConfigText(string(rawBytes)); perr != nil {
+		return nil, perr
 	}
 	s := loadSettings()
 	s.LastConfig = path
@@ -490,10 +642,20 @@ func (a *App) ImportConfigs() (*ImportResult, error) {
 	if err != nil || len(paths) == 0 {
 		return &ImportResult{Imported: []string{}, Errors: []string{}}, err
 	}
+	return a.ImportFilePaths(paths)
+}
+
+// ImportFilePaths imports a list of .conf, .ovpn, or .zip paths directly (used by dialog & drag-and-drop).
+func (a *App) ImportFilePaths(paths []string) (*ImportResult, error) {
 	res := &ImportResult{Imported: []string{}, Errors: []string{}}
 	for _, p := range paths {
 		if strings.EqualFold(filepath.Ext(p), ".zip") {
 			a.importZip(p, res)
+			continue
+		}
+		ext := filepath.Ext(p)
+		if !strings.EqualFold(ext, ".conf") && !strings.EqualFold(ext, ".ovpn") {
+			res.Errors = append(res.Errors, filepath.Base(p)+": desteklenmeyen dosya türü")
 			continue
 		}
 		data, rerr := os.ReadFile(p)
@@ -519,16 +681,9 @@ func (a *App) ImportText(name, text string) (string, error) {
 // saveProfile validates and writes a profile, avoiding name collisions.
 func (a *App) saveProfile(name, text string) (string, error) {
 	text = strings.TrimPrefix(text, "\ufeff")
-	ext := ".conf"
-	if ovpn.IsOpenVPN(text) {
-		ext = ".ovpn"
-		if _, err := ovpn.Parse(strings.NewReader(text)); err != nil {
-			return "", fmt.Errorf("OpenVPN yapılandırması geçersiz: %w", err)
-		}
-	} else {
-		if _, err := config.Parse(strings.NewReader(text)); err != nil {
-			return "", fmt.Errorf("yapılandırma geçersiz: %w", err)
-		}
+	_, ext, err := validateConfigText(text)
+	if err != nil {
+		return "", err
 	}
 
 	if err := os.MkdirAll(profilesDir(), 0o700); err != nil {
@@ -575,6 +730,7 @@ func (a *App) DeleteProfile(name string) error {
 		}
 	}
 	a.deleteCredentials(name)
+	a.deleteProfileMeta(name)
 	return os.Remove(p)
 }
 

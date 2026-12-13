@@ -251,3 +251,169 @@ AllowedIPs = 0.0.0.0/0
 		t.Errorf("unexpected endpoint: %s", prof.Endpoint)
 	}
 }
+
+
+func TestFavoritesAndCategories(t *testing.T) {
+	isolate(t)
+	a := New(ModeMulti)
+
+	if _, err := a.ImportText("alpha", validConf); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ImportText("zeta", validConf); err != nil {
+		t.Fatal(err)
+	}
+
+	// Set category & note on zeta, and star it -> should sort before alpha
+	if err := a.SetProfileMeta("zeta", "Posea Yazılım", "Prod sunucu"); err != nil {
+		t.Fatal(err)
+	}
+	fav, err := a.ToggleFavorite("zeta")
+	if err != nil || !fav {
+		t.Fatalf("expected ToggleFavorite=true, got %v, %v", fav, err)
+	}
+
+	st := a.GetState()
+	if len(st.Profiles) != 2 {
+		t.Fatalf("expected 2 profiles, got %d", len(st.Profiles))
+	}
+	if st.Profiles[0].Name != "zeta" || !st.Profiles[0].Favorite {
+		t.Fatalf("expected starred profile 'zeta' first, got %+v", st.Profiles[0])
+	}
+	if st.Profiles[0].Category != "Posea Yazılım" || st.Profiles[0].Note != "Prod sunucu" {
+		t.Fatalf("unexpected category/note: %+v", st.Profiles[0])
+	}
+
+	// Rename zeta -> beta; metadata must move to beta
+	renamed, err := a.SaveProfileText("zeta", "beta", validConf)
+	if err != nil || renamed != "beta" {
+		t.Fatalf("SaveProfileText = %q, %v", renamed, err)
+	}
+	st = a.GetState()
+	if st.Profiles[0].Name != "beta" || !st.Profiles[0].Favorite || st.Profiles[0].Category != "Posea Yazılım" {
+		t.Fatalf("metadata lost on rename: %+v", st.Profiles[0])
+	}
+}
+
+func TestCustomProfileOrder(t *testing.T) {
+	isolate(t)
+	a := New(ModeMulti)
+
+	for _, n := range []string{"alpha", "beta", "gamma"} {
+		if _, err := a.ImportText(n, validConf); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := a.SaveProfileOrder([]string{"gamma", "alpha", "beta"}); err != nil {
+		t.Fatal(err)
+	}
+	st := a.GetState()
+	if !st.CustomOrder {
+		t.Fatalf("expected CustomOrder=true")
+	}
+	if st.Profiles[0].Name != "gamma" || st.Profiles[1].Name != "alpha" || st.Profiles[2].Name != "beta" {
+		t.Fatalf("unexpected custom order: %+v", st.Profiles)
+	}
+
+	// Favorite overrides position to stay pinned at top
+	if _, err := a.ToggleFavorite("beta"); err != nil {
+		t.Fatal(err)
+	}
+	st = a.GetState()
+	if st.Profiles[0].Name != "beta" || st.Profiles[1].Name != "gamma" || st.Profiles[2].Name != "alpha" {
+		t.Fatalf("unexpected favorite+order sort: %+v", st.Profiles)
+	}
+
+	// Rename gamma -> delta preserves custom order position before alpha
+	if _, err := a.SaveProfileText("gamma", "delta", validConf); err != nil {
+		t.Fatal(err)
+	}
+	st = a.GetState()
+	if st.Profiles[1].Name != "delta" || st.Profiles[2].Name != "alpha" {
+		t.Fatalf("custom order lost on rename: %+v", st.Profiles)
+	}
+
+	// Resetting order restores A-Z within favorite/non-favorite
+	if err := a.SaveProfileOrder(nil); err != nil {
+		t.Fatal(err)
+	}
+	st = a.GetState()
+	if st.CustomOrder || st.Profiles[0].Name != "beta" || st.Profiles[1].Name != "alpha" || st.Profiles[2].Name != "delta" {
+		t.Fatalf("reset order failed: %+v", st.Profiles)
+	}
+}
+
+func TestBackupMetadataSubfolderQRAndProtocols(t *testing.T) {
+	isolate(t)
+	a := New(ModeMulti)
+
+	// 1. Subfolder zip import assigns category automatically
+	subZip := makeZip(t, map[string]string{
+		"MusteriA/ofis.conf": validConf,
+		"l2tp-test.conf": `[L2TP]
+Server = l2tp.example.com
+PreSharedKey = secret123
+`,
+		"ts-test.conf": `[Tailscale]
+LoginServer = https://hs.example.com
+AuthKey = tskey-auth-abc
+`,
+	})
+	res, err := a.ImportFilePaths([]string{subZip})
+	if err != nil {
+		t.Fatalf("ImportFilePaths failed: %v", err)
+	}
+	if len(res.Imported) != 3 {
+		t.Fatalf("expected 3 imported profiles, got %+v", res)
+	}
+
+	// Set favorite, note, auto-connect, and custom order
+	if _, err := a.ToggleFavorite("ofis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ToggleAutoConnect("ofis"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetProfileMeta("l2tp-test", "Şube B", "IPsec L2TP"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SaveProfileOrder([]string{"ts-test", "l2tp-test"}); err != nil {
+		t.Fatal(err)
+	}
+
+	st := a.GetState()
+	if st.Profiles[0].Name != "ofis" || st.Profiles[0].Category != "MusteriA" || !st.Profiles[0].AutoConnect {
+		t.Fatalf("unexpected ofis metadata: %+v", st.Profiles[0])
+	}
+
+	// QR code works for WireGuard, rejects L2TP
+	qr, err := a.GetProfileQR("ofis")
+	if err != nil || !strings.HasPrefix(qr, "data:image/png;base64,") {
+		t.Fatalf("GetProfileQR failed: %v", err)
+	}
+	if _, err := a.GetProfileQR("l2tp-test"); err == nil {
+		t.Error("expected QR error for non-WireGuard profile")
+	}
+
+	// Export full zip and restore into clean environment
+	backupZip := filepath.Join(t.TempDir(), "backup.zip")
+	cnt, err := a.exportAllZipToPath(backupZip)
+	if err != nil || cnt != 3 {
+		t.Fatalf("exportAllZipToPath = %d, %v", cnt, err)
+	}
+
+	isolate(t)
+	a2 := New(ModeMulti)
+	res2, err := a2.ImportFilePaths([]string{backupZip})
+	if err != nil || len(res2.Imported) != 3 {
+		t.Fatalf("restore ImportFilePaths = %+v, %v", res2, err)
+	}
+	st2 := a2.GetState()
+	if st2.Profiles[0].Name != "ofis" || !st2.Profiles[0].Favorite || st2.Profiles[0].Category != "MusteriA" || !st2.Profiles[0].AutoConnect {
+		t.Fatalf("metadata not restored from zip: %+v", st2.Profiles)
+	}
+	if st2.Profiles[1].Name != "ts-test" || st2.Profiles[2].Category != "Şube B" {
+		t.Fatalf("order/category not restored from zip: %+v", st2.Profiles)
+	}
+}

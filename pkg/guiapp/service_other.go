@@ -2,7 +2,12 @@
 
 package guiapp
 
-import "fmt"
+import (
+	"fmt"
+	"os/exec"
+)
+
+func hideConsoleWindow(cmd *exec.Cmd) {}
 
 func queryServiceState() string { return "notinstalled" }
 

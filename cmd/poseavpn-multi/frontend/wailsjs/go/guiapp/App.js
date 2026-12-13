@@ -54,6 +54,10 @@ export function GetProfileLog(arg1) {
   return window['go']['guiapp']['App']['GetProfileLog'](arg1);
 }
 
+export function GetProfileQR(arg1) {
+  return window['go']['guiapp']['App']['GetProfileQR'](arg1);
+}
+
 export function GetProfileText(arg1) {
   return window['go']['guiapp']['App']['GetProfileText'](arg1);
 }
@@ -66,8 +70,16 @@ export function ImportConfigs() {
   return window['go']['guiapp']['App']['ImportConfigs']();
 }
 
+export function ImportFilePaths(arg1) {
+  return window['go']['guiapp']['App']['ImportFilePaths'](arg1);
+}
+
 export function ImportText(arg1, arg2) {
   return window['go']['guiapp']['App']['ImportText'](arg1, arg2);
+}
+
+export function PingTarget(arg1) {
+  return window['go']['guiapp']['App']['PingTarget'](arg1);
 }
 
 export function PublicKeyFromPrivate(arg1) {
@@ -76,6 +88,10 @@ export function PublicKeyFromPrivate(arg1) {
 
 export function SaveCredentials(arg1, arg2, arg3) {
   return window['go']['guiapp']['App']['SaveCredentials'](arg1, arg2, arg3);
+}
+
+export function SaveProfileOrder(arg1) {
+  return window['go']['guiapp']['App']['SaveProfileOrder'](arg1);
 }
 
 export function SaveProfileText(arg1, arg2, arg3) {
@@ -104,6 +120,18 @@ export function ServiceUninstall() {
 
 export function SetClipboard(arg1) {
   return window['go']['guiapp']['App']['SetClipboard'](arg1);
+}
+
+export function SetProfileMeta(arg1, arg2, arg3) {
+  return window['go']['guiapp']['App']['SetProfileMeta'](arg1, arg2, arg3);
+}
+
+export function ToggleAutoConnect(arg1) {
+  return window['go']['guiapp']['App']['ToggleAutoConnect'](arg1);
+}
+
+export function ToggleFavorite(arg1) {
+  return window['go']['guiapp']['App']['ToggleFavorite'](arg1);
 }
 
 export function ValidateConfig(arg1) {

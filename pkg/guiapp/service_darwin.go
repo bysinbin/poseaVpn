@@ -19,6 +19,8 @@ const (
 	launchDaemonLabel = "com.poseavpn.service"
 )
 
+func hideConsoleWindow(cmd *exec.Cmd) {}
+
 func queryServiceState() string {
 	// 1. If IPC socket connects, service is running
 	conn, err := net.DialTimeout("unix", ipc.SocketPath, 300*time.Millisecond)

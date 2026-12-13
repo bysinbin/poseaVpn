@@ -47,6 +47,24 @@ export namespace guiapp {
 	        this.errors = source["errors"];
 	    }
 	}
+	export class PingResult {
+	    host: string;
+	    reachable: boolean;
+	    avgMs?: string;
+	    summary: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PingResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.host = source["host"];
+	        this.reachable = source["reachable"];
+	        this.avgMs = source["avgMs"];
+	        this.summary = source["summary"];
+	    }
+	}
 	export class ProfileInfo {
 	    name: string;
 	    path: string;
@@ -58,6 +76,10 @@ export namespace guiapp {
 	    proto: string;
 	    needsAuth: boolean;
 	    active: boolean;
+	    favorite: boolean;
+	    category?: string;
+	    note?: string;
+	    autoConnect: boolean;
 	    external: boolean;
 	    error?: string;
 	
@@ -77,6 +99,10 @@ export namespace guiapp {
 	        this.proto = source["proto"];
 	        this.needsAuth = source["needsAuth"];
 	        this.active = source["active"];
+	        this.favorite = source["favorite"];
+	        this.category = source["category"];
+	        this.note = source["note"];
+	        this.autoConnect = source["autoConnect"];
 	        this.external = source["external"];
 	        this.error = source["error"];
 	    }
@@ -88,6 +114,7 @@ export namespace guiapp {
 	    tunnels: tunnel.StatusInfo[];
 	    profiles: ProfileInfo[];
 	    lastConfig?: ProfileInfo;
+	    customOrder: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new State(source);
@@ -101,6 +128,7 @@ export namespace guiapp {
 	        this.tunnels = this.convertValues(source["tunnels"], tunnel.StatusInfo);
 	        this.profiles = this.convertValues(source["profiles"], ProfileInfo);
 	        this.lastConfig = this.convertValues(source["lastConfig"], ProfileInfo);
+	        this.customOrder = source["customOrder"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

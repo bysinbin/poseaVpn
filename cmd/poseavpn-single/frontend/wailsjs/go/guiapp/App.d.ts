@@ -29,17 +29,25 @@ export function GetCredentials(arg1:string):Promise<guiapp.Credential>;
 
 export function GetProfileLog(arg1:string):Promise<string>;
 
+export function GetProfileQR(arg1:string):Promise<string>;
+
 export function GetProfileText(arg1:string):Promise<string>;
 
 export function GetState():Promise<guiapp.State>;
 
 export function ImportConfigs():Promise<guiapp.ImportResult>;
 
+export function ImportFilePaths(arg1:Array<string>):Promise<guiapp.ImportResult>;
+
 export function ImportText(arg1:string,arg2:string):Promise<string>;
+
+export function PingTarget(arg1:string):Promise<guiapp.PingResult>;
 
 export function PublicKeyFromPrivate(arg1:string):Promise<string>;
 
 export function SaveCredentials(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function SaveProfileOrder(arg1:Array<string>):Promise<void>;
 
 export function SaveProfileText(arg1:string,arg2:string,arg3:string):Promise<string>;
 
@@ -54,5 +62,11 @@ export function ServiceStop():Promise<void>;
 export function ServiceUninstall():Promise<void>;
 
 export function SetClipboard(arg1:string):Promise<void>;
+
+export function SetProfileMeta(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function ToggleAutoConnect(arg1:string):Promise<boolean>;
+
+export function ToggleFavorite(arg1:string):Promise<boolean>;
 
 export function ValidateConfig(arg1:string):Promise<string>;

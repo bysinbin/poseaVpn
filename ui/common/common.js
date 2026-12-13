@@ -16,6 +16,15 @@
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>',
     key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M11.4 11.6L21 2M15.5 7.5L18 10M18.5 4.5L21 7"/></svg>',
+    star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    starFilled: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    building: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01M9 12v.01M9 15v.01M9 18v.01"/></svg>',
+    grip: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>',
+    arrowUp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>',
+    arrowDown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
+    qr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM17 17h4v4h-4zM14 21v-2M21 14v2"/></svg>',
+    activity: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+    bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
   };
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -157,7 +166,7 @@
     };
   }
 
-  async function copyToClipboard(text) {
+  async function copyToClipboard(text, msg = 'Açık anahtar panoya kopyalandı') {
     if (!text) return false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -165,13 +174,13 @@
       } else if (api().SetClipboard) {
         await api().SetClipboard(text);
       }
-      toast('Açık anahtar panoya kopyalandı', 'ok');
+      toast(msg, 'ok');
       return true;
     } catch (e) {
       try {
         if (api().SetClipboard) {
           await api().SetClipboard(text);
-          toast('Açık anahtar panoya kopyalandı', 'ok');
+          toast(msg, 'ok');
           return true;
         }
       } catch (err) {}
@@ -180,7 +189,7 @@
     }
   }
 
-  async function openCreateTunnelModal(onSuccess) {
+  async function openCreateTunnelModal(onSuccess, categories = []) {
     let kp = { privateKey: '', publicKey: '' };
     try {
       kp = await api().GenerateKeyPair();
@@ -189,14 +198,79 @@
       return;
     }
 
+    const templates = {
+      wireguard: () => `[Interface]
+PrivateKey = ${kp.privateKey}
+Address = 10.0.0.2/24
+DNS = 1.1.1.1
+
+[Peer]
+PublicKey = 
+AllowedIPs = 0.0.0.0/0
+Endpoint = 
+`,
+      l2tp: () => `[L2TP]
+Server = 
+PreSharedKey = 
+Auth = mschapv2
+# Username ve Password boş bırakılırsa bağlantıda sorulur
+Routes = 192.168.10.0/24
+`,
+      ikev2: () => `[IKEv2]
+Server = 
+Auth = eap
+# Username ve Password boş bırakılırsa bağlantıda sorulur
+Routes = 0.0.0.0/0
+`,
+      tailscale: () => `[Tailscale]
+LoginServer = https://login.tailscale.com
+# Headscale için özel URL ve AuthKey yazabilirsiniz:
+AuthKey = 
+AcceptRoutes = true
+AcceptDNS = true
+`,
+      openvpn: () => `client
+dev tun
+proto udp
+remote sunucu.example.com 1194
+resolv-retry infinite
+nobind
+persist-key
+persist-tun
+auth-user-pass
+`,
+    };
+
+    let proto = 'wireguard';
+    const catSuggestions = (categories || []).filter(Boolean);
     const wrap = document.createElement('div');
     wrap.innerHTML = `
-      <div class="field">
-        <label>Tünel adı</label>
-        <input class="input" id="ctName" placeholder="ör. ofis-vpn" value="" autocomplete="off" />
+      <div class="proto-tabs" id="ctTabs">
+        <button type="button" class="proto-tab active" data-p="wireguard">WireGuard</button>
+        <button type="button" class="proto-tab" data-p="l2tp">L2TP / IPsec</button>
+        <button type="button" class="proto-tab" data-p="ikev2">IKEv2 (IPsec)</button>
+        <button type="button" class="proto-tab" data-p="tailscale">Tailscale</button>
+        <button type="button" class="proto-tab" data-p="openvpn">OpenVPN</button>
       </div>
 
-      <div class="field" style="margin-top:12px">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="field">
+          <label>Tünel adı</label>
+          <input class="input" id="ctName" placeholder="ör. ofis-vpn" value="" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label>Firma / Kategori <span style="opacity:.6">(isteğe bağlı)</span></label>
+          <input class="input" id="ctCat" list="ctCatList" placeholder="ör. Posea Yazılım" value="" autocomplete="off" />
+          <datalist id="ctCatList">${catSuggestions.map((c) => `<option value="${esc(c)}"></option>`).join('')}</datalist>
+        </div>
+      </div>
+
+      <div class="field" style="margin-top:10px">
+        <label>Kısa Not <span style="opacity:.6">(isteğe bağlı)</span></label>
+        <input class="input" id="ctNote" placeholder="ör. Muhasebe sunucusu erişimi" value="" autocomplete="off" />
+      </div>
+
+      <div class="field" id="ctPubWrap" style="margin-top:12px">
         <label style="display:flex;justify-content:space-between;align-items:center">
           <span>Açık anahtar (Public Key) — <span style="color:var(--accent2);font-weight:500">Sunucu yöneticisine verilecek anahtar</span></span>
         </label>
@@ -208,31 +282,34 @@
       </div>
 
       <div class="field" style="margin-top:12px">
-        <label>Yapılandırma (.conf içeriği)</label>
+        <label>Yapılandırma içeriği</label>
         <textarea class="textarea tall" id="ctText" spellcheck="false"></textarea>
         <div class="validity" id="ctValid"></div>
       </div>
     `;
 
     const nameEl = wrap.querySelector('#ctName');
+    const catEl = wrap.querySelector('#ctCat');
+    const noteEl = wrap.querySelector('#ctNote');
+    const pubWrap = wrap.querySelector('#ctPubWrap');
     const pubEl = wrap.querySelector('#ctPubKey');
     const textEl = wrap.querySelector('#ctText');
     const validEl = wrap.querySelector('#ctValid');
     const copyBtn = wrap.querySelector('#ctCopyBtn');
     const regenBtn = wrap.querySelector('#ctRegenBtn');
+    const tabsEl = wrap.querySelector('#ctTabs');
 
-    const templateFor = (priv) => `[Interface]
-PrivateKey = ${priv}
-Address = 10.0.0.2/24
-DNS = 1.1.1.1
+    textEl.value = templates.wireguard();
 
-[Peer]
-PublicKey = 
-AllowedIPs = 0.0.0.0/0
-Endpoint = 
-`;
-
-    textEl.value = templateFor(kp.privateKey);
+    tabsEl.addEventListener('click', async (e) => {
+      const tab = e.target.closest('.proto-tab');
+      if (!tab) return;
+      proto = tab.dataset.p;
+      tabsEl.querySelectorAll('.proto-tab').forEach((b) => b.classList.toggle('active', b === tab));
+      pubWrap.style.display = proto === 'wireguard' ? '' : 'none';
+      textEl.value = templates[proto]();
+      await check();
+    });
 
     copyBtn.onclick = () => copyToClipboard(pubEl.value);
 
@@ -247,7 +324,7 @@ Endpoint =
         if (re.test(cur)) {
           textEl.value = cur.replace(re, `$1${newKp.privateKey}`);
         } else {
-          textEl.value = templateFor(newKp.privateKey);
+          textEl.value = templates.wireguard();
         }
         await check();
         toast('Yeni anahtar çifti oluşturuldu', 'ok');
@@ -259,17 +336,19 @@ Endpoint =
     let timer = null;
     const check = async () => {
       const val = textEl.value;
-      const m = val.match(/PrivateKey\s*=\s*([A-Za-z0-9+/=]{40,48})/i);
-      if (m && m[1]) {
-        try {
-          const derived = await api().PublicKeyFromPrivate(m[1].trim());
-          if (derived) {
-            pubEl.value = derived;
-            pubEl.style.color = 'var(--accent2)';
+      if (proto === 'wireguard') {
+        const m = val.match(/PrivateKey\s*=\s*([A-Za-z0-9+/=]{40,48})/i);
+        if (m && m[1]) {
+          try {
+            const derived = await api().PublicKeyFromPrivate(m[1].trim());
+            if (derived) {
+              pubEl.value = derived;
+              pubEl.style.color = 'var(--accent2)';
+            }
+          } catch (e) {
+            pubEl.value = '(özel anahtar geçersiz)';
+            pubEl.style.color = 'var(--bad)';
           }
-        } catch (e) {
-          pubEl.value = '(özel anahtar geçersiz)';
-          pubEl.style.color = 'var(--bad)';
         }
       }
 
@@ -282,7 +361,7 @@ Endpoint =
     setTimeout(() => { nameEl.focus(); check(); }, 50);
 
     const ok = await modal({
-      title: 'Yeni WireGuard tüneli oluştur',
+      title: 'Yeni VPN tüneli oluştur',
       wide: true,
       body: wrap,
       actions: [
@@ -300,9 +379,14 @@ Endpoint =
     }
 
     const confText = textEl.value;
+    const cat = catEl.value.trim();
+    const note = noteEl.value.trim();
     const created = await guard(() => api().CreateTunnel(name, confText), 'Tünel oluşturuldu: ' + name);
-    if (created && onSuccess) {
-      await onSuccess(created);
+    if (created) {
+      if ((cat || note) && api().SetProfileMeta) {
+        await api().SetProfileMeta(created.name, cat, note);
+      }
+      if (onSuccess) await onSuccess(created);
     }
   }
 

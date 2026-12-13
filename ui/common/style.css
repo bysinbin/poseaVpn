@@ -30,6 +30,7 @@ body {
     var(--bg);
   overflow: hidden;
   user-select: none;
+  --wails-drop-target: drop;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -201,6 +202,19 @@ input, textarea { font: inherit; color: inherit; user-select: text; }
 .modal .row {
   display: flex; gap: 10px; justify-content: flex-end; align-items: center;
   flex: none; padding-top: 4px;
+}
+
+.proto-tabs {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;
+}
+.proto-tab {
+  padding: 5px 11px; border-radius: 9px; font-size: 12px; font-weight: 550;
+  background: var(--card); border: 1px solid var(--line); color: var(--muted);
+  transition: all .15s;
+}
+.proto-tab:hover { background: var(--card-hi); color: var(--text); }
+.proto-tab.active {
+  background: rgba(109, 124, 255, .2); border-color: rgba(109, 124, 255, .55); color: #fff;
 }
 
 .empty { text-align: center; color: var(--muted); padding: 40px 20px; }
